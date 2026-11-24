@@ -41,7 +41,7 @@ fzf-history-widget-accept() {
 zle      -N      fzf-history-widget-accept
 bindkey '^P'     fzf-history-widget-accept
 
-bindkey '^[[A' fzf-history-widget
+bindkey '^[[A' up-line-or-beginning-search
 bindkey '^[[B' down-line-or-beginning-search
 
 # Delete keys
