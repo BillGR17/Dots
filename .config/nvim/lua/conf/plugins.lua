@@ -162,7 +162,10 @@ M.plugins = {
   -- blink.cmp for autocompletion
   { "Saghen/blink.cmp", build = function() require('blink.cmp').build():pwait() end, config = function()
     require("blink.cmp").setup({
-      keymap = { preset = "super-tab" },
+      keymap = {
+        preset = "super-tab",
+        ["<CR>"] = { "accept", "fallback" },
+      },
       appearance = {
         use_nvim_cmp_as_default = true,
         nerd_font_variant = "mono"

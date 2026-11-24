@@ -11,16 +11,6 @@ vim.keymap.set("i", "<C-Down>", "<Esc>:m .+1<CR>==gi", opts)
 vim.keymap.set("v", "<C-Up>", ":m '<-2<CR>gv=gv", opts)
 vim.keymap.set("v", "<C-Down>", ":m '>+1<CR>gv=gv", opts)
 
---------------------------------------------------------------------------------
--- ## Automatic Bracket Closing ##
--- 💡 For a more robust solution, consider a plugin like nvim-autopairs.
---------------------------------------------------------------------------------
-vim.keymap.set("i", "(", "()<Left>", { noremap = true })
-vim.keymap.set("i", "[", "[]<Left>", { noremap = true })
-vim.keymap.set("i", "{", "{}<Left>", { noremap = true })
-vim.keymap.set("i", "<", "<><Left>", { noremap = true })
-
---------------------------------------------------------------------------------
 -- ## Tab for Indentation ##
 --------------------------------------------------------------------------------
 vim.keymap.set("n", "<Tab>", ">>", opts)
