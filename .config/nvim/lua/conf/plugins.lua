@@ -27,7 +27,6 @@ M.plugins = {
     } },
 
     -- nvim-lspconfig: The core plugin for LSP configurations.
-    -- nvim-lspconfig: The core plugin for LSP configurations.
     {"neovim/nvim-lspconfig", config = function()
         -- Use LspAttach autocommand for keybindings (Modern way)
         vim.api.nvim_create_autocmd('LspAttach', {
@@ -80,10 +79,36 @@ M.plugins = {
             float = { source = "always", border = "rounded" },
         })
 
-        -- Debounced auto-hover on cursor hold
+        -- ## Auto-hover on cursor hold ##
+        -- Neovim only closes a hover float on events fired by the buffer that opened it
+        -- (BufLeave / CursorMoved on THAT buffer). netrw re-enters its listing buffer with
+        -- 'eventignore=all', so leaving a file through :Explore fires no BufLeave at all and
+        -- the float is left orphaned on top of whatever you open next. It then also blocks
+        -- every new hover, because of the "float already visible" check below.
+        -- This closes floats that belong to some other buffer, on events that still fire.
+        local function close_orphaned_previews()
+            local cur_win = vim.api.nvim_get_current_win()
+            local cur_buf = vim.api.nvim_get_current_buf()
+            for _, win in ipairs(vim.api.nvim_list_wins()) do
+                -- Neovim sets this on every LSP preview float (hover, signature help, ...):
+                -- the number of the buffer that opened it.
+                local owner = vim.w[win].lsp_floating_bufnr
+                -- Never close the float you are currently inside (e.g. after pressing K twice).
+                if owner and owner ~= cur_buf and win ~= cur_win then
+                    pcall(vim.api.nvim_win_close, win, true)
+                end
+            end
+        end
+
+        local hover_group = vim.api.nvim_create_augroup("LspAutoHover", { clear = true })
         local hover_timer = nil
+
         vim.api.nvim_create_autocmd("CursorHold", {
+            group = hover_group,
             callback = function()
+                -- Sweep first: this also runs in netrw, which has no LSP client.
+                close_orphaned_previews()
+
                 -- Debounce: skip if timer already running from a previous trigger
                 if hover_timer then return end
                 if #vim.lsp.get_clients({ bufnr = 0 }) == 0 then return end
@@ -99,38 +124,32 @@ M.plugins = {
                     hover_timer = nil
                 end)
 
-                vim.lsp.buf.hover({ focusable = false })
+                -- The border is passed here because vim.lsp.buf.hover() no longer goes through
+                -- vim.lsp.handlers["textDocument/hover"] (Neovim 0.11+).
+                vim.lsp.buf.hover({ focusable = false, border = "rounded" })
             end,
         })
 
-        -- Close hover window on CursorMoved so it updates when you move to a new symbol
+        -- Moving the cursor resets the debounce. Neovim already closes the hover when the cursor
+        -- moves in the buffer that opened it; this also clears floats left behind by a buffer
+        -- switch that fired no BufLeave (see above).
         vim.api.nvim_create_autocmd("CursorMoved", {
+            group = hover_group,
             callback = function()
                 if hover_timer then
                     hover_timer:stop()
                     hover_timer = nil
                 end
-                -- Close any lsp-related floating windows (hover docs)
-                for _, win in ipairs(vim.api.nvim_list_wins()) do
-                    local cfg = vim.api.nvim_win_get_config(win)
-                    if cfg.relative ~= "" then
-                        local buf = vim.api.nvim_win_get_buf(win)
-                        local ft = vim.bo[buf].filetype
-                        if ft and ft:match("^lsp") then
-                            vim.api.nvim_win_close(win, false)
-                        end
-                    end
-                end
+                close_orphaned_previews()
             end,
         })
 
-        -- Rounded borders for hover windows (modern handler override)
-        local orig_hover = vim.lsp.handlers["textDocument/hover"]
-        vim.lsp.handlers["textDocument/hover"] = function(err, result, ctx, config)
-            config = config or {}
-            config.border = "rounded"
-            return orig_hover(err, result, ctx, config)
-        end
+        vim.api.nvim_create_autocmd({ "CursorMovedI", "CursorHoldI", "BufEnter", "WinEnter" }, {
+            group = hover_group,
+            callback = function()
+                close_orphaned_previews()
+            end,
+        })
     end},
 
     -- Polyglot for Syntax Highlighting
