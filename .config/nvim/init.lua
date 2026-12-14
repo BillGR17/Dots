@@ -1,4 +1,5 @@
 vim.opt.packpath:append(vim.fn.stdpath("config"))
+package.path = vim.fn.stdpath("config") .. "/?.lua;" .. package.path
 require("conf.pref")
 require("conf.plugins").setup()
 require("conf.editor-keys")
