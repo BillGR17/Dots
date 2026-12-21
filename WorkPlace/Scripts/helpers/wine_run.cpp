@@ -1,17 +1,16 @@
 #include <print>
-#include <iostream>
-#include <fstream>
+#include <cstdio>
 #include <string>
 #include <vector>
 #include <filesystem>
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <unistd.h>
-#include <sys/wait.h>
 
 namespace fs = std::filesystem;
 
-const std::string ROOT_PREFIX_DIR = ".wine";
+const std::string ROOT_PREFIX_DIR = ".umu";
 const std::string PFX_DIR = "pfx";
 const std::vector<std::string> WINE_FILETYPES = {".exe", ".msi", ".msu"};
 
@@ -25,64 +24,51 @@ std::vector<char *> to_argv(const std::vector<std::string> &args) {
   return argv;
 }
 
-// Executes a command.
-void run_command(std::vector<std::string> args, bool wait_for_exit = true) {
-  if (args.empty())
-    return;
-
+// Replaces this process with the given command.
+[[noreturn]] void run_command(const std::vector<std::string> &args) {
   // Manual join for printing to avoid dependency issues or complex range formatters
   std::print("Running:");
   for (const auto &arg : args) {
     std::print(" {}", arg);
   }
-  std::println(""); // Newline
+  std::println("");    // Newline
+  std::fflush(stdout); // exec would discard anything still buffered
 
-  if (!wait_for_exit) {
-    auto argv = to_argv(args);
-    execvp(argv[0], argv.data());
-    std::println(stderr, "Error: Failed to exec {}", args[0]);
-    std::exit(1);
-  }
-
-  pid_t pid = fork();
-  if (pid == 0) {
-    auto argv = to_argv(args);
-    execvp(argv[0], argv.data());
-    std::println(stderr, "Error: Failed to exec {}", args[0]);
-    std::exit(1);
-  } else if (pid > 0) {
-    int status;
-    waitpid(pid, &status, 0);
-  } else {
-    std::println(stderr, "Error: Fork failed");
-  }
+  auto argv = to_argv(args);
+  execvp(argv[0], argv.data());
+  std::println(stderr, "Error: Failed to exec {}", args[0]);
+  std::exit(1);
 }
 
 void set_env_vars(const fs::path &wine_prefix) {
-  fs::path dxvk_path = wine_prefix.parent_path();
+  fs::path log_path = wine_prefix.parent_path();
 
   setenv("WINEPREFIX", wine_prefix.c_str(), 1);
-  setenv("WINEARCH", "win64", 1);
-  setenv("DXVK_STATE_CACHE_PATH", dxvk_path.c_str(), 1);
-  setenv("DXVK_LOG_PATH", dxvk_path.c_str(), 1);
+  setenv("DXVK_LOG_PATH", log_path.c_str(), 1);
+
+  // The 0 means a value already set in your shell wins
+  setenv("PROTONPATH", "GE-Proton", 0); // remove to use UMU-Proton
+  setenv("GAMEID", "umu-default", 0);   // umu-database ID, for game fixes
 
   std::println("Environment set:\n  WINEPREFIX={}", wine_prefix.string());
 }
 
-fs::path check_for_prefix(const fs::path &pwd, const fs::path &target_dir) {
+// Selects an existing prefix, or makes the directory for a new one.
+// umu-run populates a new prefix on first launch.
+void check_for_prefix(const fs::path &pwd, const fs::path &target_dir) {
   fs::path prefix_in_pwd = pwd / ROOT_PREFIX_DIR / PFX_DIR;
   fs::path prefix_in_target = target_dir / ROOT_PREFIX_DIR / PFX_DIR;
 
   if (fs::exists(prefix_in_pwd)) {
     std::println("Prefix found in: {}", pwd.string());
     set_env_vars(prefix_in_pwd);
-    return pwd;
+    return;
   }
 
   if (fs::exists(prefix_in_target)) {
     std::println("Prefix found in: {}", target_dir.string());
     set_env_vars(prefix_in_target);
-    return target_dir;
+    return;
   }
 
   std::println("Creating prefix in: {}", target_dir.string());
@@ -94,20 +80,6 @@ fs::path check_for_prefix(const fs::path &pwd, const fs::path &target_dir) {
   }
 
   set_env_vars(prefix_in_target);
-  run_command({"wineboot"}, true);
-
-  return target_dir;
-}
-
-void setup_dxvk(const fs::path &prefix_base_dir) {
-  fs::path dxvk_flag = prefix_base_dir / ROOT_PREFIX_DIR / "dxvk_installed";
-
-  if (!fs::exists(dxvk_flag)) {
-    std::println("First time setup: Installing DXVK...");
-    run_command({"setup_dxvk", "install"}, true);
-
-    std::ofstream(dxvk_flag).close();
-  }
 }
 
 bool has_wine_extension(std::string_view filename) {
@@ -127,7 +99,7 @@ bool has_wine_extension(std::string_view filename) {
 int main(int argc, char *argv[]) {
   if (argc < 2) {
     std::string script_name = fs::path(argv[0]).filename().string();
-    std::println("A Wine wrapper to manage prefixes on a per-application basis.");
+    std::println("A umu-run wrapper to manage prefixes on a per-application basis.");
     std::println("Usage:\n  {} <program.exe> [args...]", script_name);
     return 1;
   }
@@ -146,21 +118,23 @@ int main(int argc, char *argv[]) {
       return 1;
     }
 
-    fs::path target_dir = target_path.parent_path();
-    fs::path prefix_base = check_for_prefix(pwd, target_dir);
+    check_for_prefix(pwd, target_path.parent_path());
 
-    setup_dxvk(prefix_base);
+    std::string extension = target_path.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return std::tolower(c); });
 
-    std::vector<std::string> wine_args = {"wine", target_path.string()};
-    for (size_t i = 1; i < args.size(); ++i)
-      wine_args.push_back(args[i]);
+    std::vector<std::string> umu_args = {"umu-run"};
+    // MSI packages are installed through msiexec
+    if (extension == ".msi")
+      umu_args.insert(umu_args.end(), {"msiexec", "/i"});
 
-    run_command(wine_args, false);
+    umu_args.push_back(target_path.string());
+    umu_args.insert(umu_args.end(), args.begin() + 1, args.end());
 
+    run_command(umu_args);
   } else {
     check_for_prefix(pwd, pwd);
-    run_command(args, false);
+    args.insert(args.begin(), "umu-run");
+    run_command(args);
   }
-
-  return 0;
 }
